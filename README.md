@@ -48,8 +48,13 @@ to its SHA-256, and keeps them in the system's temporary directory. So the first
 
 ## Colours
 
-The package declares every colour 3DAPI has, and a part names one, as `color: {type: string, default: "3dapi:red"}`. A
-plain `red` is taken as well, though PartCAD counts it as a picture and not a colour that can be had.
+The package declares every colour 3DAPI has, and a part names one, as `color: {type: string, default: "//3dapi:red"}`.
+
+The colour is given by its full name: `//3dapi` is this package, imported as `3dapi` by the package PartCAD runs in. A part
+that is not the print of another (`source:`) and says `3dapi:red` instead is compared as it is written, matches nothing,
+and is quoted by nobody, without a word.
+
+A plain `red` is taken as well, though PartCAD counts it as a picture and not a colour that can be had.
 
 ## Ordering
 
