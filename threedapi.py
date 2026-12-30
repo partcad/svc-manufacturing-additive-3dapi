@@ -216,7 +216,9 @@ def sliced(api, quote_id: str) -> dict:
         if status == "failed":
             raise Refused("3DAPI could not slice it: %s" % (found.get("failure_reason") or "it did not say why"))
         if api.left() < LOOK + AFTER:
-            raise Refused("3DAPI is still slicing it: quote again in a minute, which goes on with the same quote")
+            raise printing.Later(
+                "3DAPI is still slicing it: quote again in a minute, which goes on with the same quote", 20.0
+            )
         api.sleep(LOOK)
 
 
@@ -280,6 +282,9 @@ def quote(request: dict) -> dict:
             raise Refused("%s: 3DAPI would not print it: %s" % (label, "; ".join(errors)))
         ready.append((label, part, settings, mesh))
 
+    whose = printing.fingerprint(api.key)
+    # What 3DAPI was sent the last time, and the quotes it is making of it.
+    started = dict(printing.resumed(request, whose).get("started") or {})
     materials = catalog(api)
     sent = []
     for label, part, settings, mesh in ready:
@@ -291,8 +296,16 @@ def quote(request: dict) -> dict:
         data = project.write(label, mesh, asked)
         if len(data) > LARGEST_FILE:
             raise Refused("%s: its project is over the 250 MB 3DAPI takes" % label)
-        started = upload(api, label, data)
-        sent.append((label, part, asked, material, printing.need(started, "id", str, "3DAPI's quote")))
+        what = printing.digest({"label": label}, data)
+        if what not in started:
+            try:
+                if printing.can_wait(request) and api.left() < LOOK + AFTER:
+                    raise printing.Later("there was no time left to send it in", 1.0)
+                started[what] = printing.need(upload(api, label, data), "id", str, "3DAPI's quote")
+            except Refused as e:
+                said = "%d of %d sent to be sliced" % (len(sent), len(ready))
+                return printing.later(request, e, said, whose, started=started)
+        sent.append((label, part, asked, material, started[what]))
 
     lines, said, total = [], [], 0
     for label, part, asked, material, quote_id in sent:
@@ -302,6 +315,9 @@ def quote(request: dict) -> dict:
         except NotLoggedIn:
             raise
         except Refused as e:
+            if printing.can_wait(request) and printing.wait_after(e) is not None:
+                said = "%d of %d sliced and priced" % (len(lines), len(sent))
+                return printing.later(request, e, said, whose, started=started, priced=len(lines))
             raise Refused("%s: %s" % (label, e))
         if changed and not printing.flag(parameters.get("acceptChanges")):
             raise Refused(
@@ -321,6 +337,7 @@ def quote(request: dict) -> dict:
             text += ", with what 3DAPI changed (%s)" % "; ".join(changed)
         said.append(text)
     message = "; ".join(said)
+    prices = {name: line["p"] * line["n"] / 100.0 for name, line in zip(printing.names_of(request), lines)}
     if country:
         shipping = postage(api, country, lines)
         total += shipping
@@ -334,6 +351,7 @@ def quote(request: dict) -> dict:
     return {
         "qos": (request.get("cart") or {}).get("qos"),
         "price": total / 100.0,
+        "prices": prices,
         "currency": CURRENCY,
         "cartId": printing.encode_quote(QUOTE_PREFIX, record),
         "message": message,

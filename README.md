@@ -67,7 +67,8 @@ A plain `red` is taken as well, though PartCAD counts it as a picture and not a 
   cancelled. Ordering the same quote twice is one order, and a quote is good for 20 hours. An order that was cancelled
   needs a new quote.
 * PartCAD gives a plugin three minutes to answer, and 3DAPI slices in "one to a few minutes". When it has not finished,
-  `quote` says so, and quoting again goes on with the same quote.
+  `pc supply quote` waits and asks again, and goes on with the same quote. With `--no-wait`, or a PartCAD that cannot
+  wait yet, `quote` says so instead, and quoting again does the same.
 
 ## Parameters
 

@@ -496,6 +496,58 @@ def test_a_slow_slice_is_asked_for_again_later(there, cart, monkeypatch):
         threedapi.quote(cart())
 
 
+def of_two(request):
+    """The cart with a second part in it, printed with other walls."""
+    parts = request["cart"]["parts"]
+    (first,) = parts.values()
+    fff = dict(first["manufacturing"]["machines"]["fff"], walls=6)
+    parts["//here:lid"] = dict(first, count=3, manufacturing={"method": "additive", "machines": {"fff": fff}})
+    return request
+
+
+def test_a_quote_says_what_each_part_comes_to_without_the_postage(there, cart):
+    request = of_two(cart(count=2))
+    said = threedapi.quote(request)
+    assert sorted(said["prices"].values()) == [14.8, 22.2] and set(said["prices"]) == set(request["cart"]["parts"])
+    assert said["price"] == 14.8 + 22.2 + 4.5
+
+
+def test_a_slow_slice_is_waited_for_by_who_can(service, there, cart, monkeypatch):
+    request = dict(of_two(cart()), canWait=True)
+    ready, enough = there.ready, threedapi.AFTER
+
+    def slow(quote_id, data):
+        if quote_id == "quo_2":
+            # The script's time is up as it looks.
+            monkeypatch.setattr(threedapi, "AFTER", 1000.0)
+            return {"id": quote_id, "status": "processing"}
+        return ready(quote_id, data)
+
+    there.ready, there.slicing = slow, 0
+    said = threedapi.quote(request)
+    assert said["retryAfter"] == 20.0 and said["message"] == "1 of 2 sliced and priced"
+    assert "secret-key" not in json.dumps(said)
+
+    there.ready = ready
+    monkeypatch.setattr(threedapi, "AFTER", enough)
+    sent = len(service.requests("POST", "/v2/uploads"))
+    assert threedapi.quote(dict(request, resume=json.loads(json.dumps(said["resume"]))))["price"] == 7.4 * 4 + 4.5
+    # It is sent nothing twice.
+    assert len(service.requests("POST", "/v2/uploads")) == sent == 2
+
+
+def test_a_limit_on_quotes_is_waited_for_by_who_can(service, there, cart):
+    request = of_two(cart())
+    service.routes["POST /v2/quotes"] = lambda asked: (
+        (429, {"message": "Too many quotes."}, {"Retry-After": "300"}) if there.quotes else there.quote(asked)
+    )
+    with pytest.raises(Refused, match="Too many quotes"):
+        threedapi.quote(request)
+    there.quotes.clear()
+    said = threedapi.quote(dict(request, canWait=True))
+    assert said["retryAfter"] == 300.0 and said["message"] == "1 of 2 sent to be sliced"
+
+
 def test_a_print_in_other_filaments_is_refused(there, cart):
     there.quoted = {"suggested_materials": [{"slot": 1}, {"slot": 2}]}
     with pytest.raises(Refused, match=r"filaments \[1, 2\]"):
