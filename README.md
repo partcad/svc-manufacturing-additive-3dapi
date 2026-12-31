@@ -10,7 +10,7 @@ not](#what-has-been-checked-and-what-has-not) before you order.
 ```shell
 pc qual test -f manufacturability bracket   # would 3DAPI print it?
 pc login 3dapi                              # takes an API key of your integrator account
-pc supply quote -p 3dapi bracket#2          # 3DAPI slices it and prices it, in a few minutes
+pc supply quote -p 3dapi bracket#2 --wait   # 3DAPI slices it and prices it, in a few minutes
 pc supply order -p 3dapi <the quote's id>   # shows the total, and asks
 ```
 
@@ -48,13 +48,13 @@ to its SHA-256, and keeps them in the system's temporary directory. So the first
 
 ## Colours
 
-The package declares every colour 3DAPI has, and a part names one, as `color: {type: string, default: "//3dapi:red"}`.
+The package declares every colour 3DAPI has, and a part names one, as `color: {type: string, default: "3dapi:red"}`.
 
-The colour is given by its full name: `//3dapi` is this package, imported as `3dapi` by the package PartCAD runs in. A part
-that is not the print of another (`source:`) and says `3dapi:red` instead is compared as it is written, matches nothing,
-and is quoted by nobody, without a word.
+`3dapi` is this package, imported as `3dapi` by the package of the part. PartCAD 0.10.168 and before compares the name as
+it is written, and needs the full one: `//3dapi:red`, where `3dapi` is imported by the package PartCAD runs in.
 
-A plain `red` is taken as well, though PartCAD counts it as a picture and not a colour that can be had.
+A plain `red` is taken as well, though PartCAD counts it as a picture and not a colour that can be had. Where 3DAPI has no
+such colour, `pc supply quote -p 3dapi` says so and names those it has.
 
 ## Ordering
 
@@ -66,9 +66,24 @@ A plain `red` is taken as well, though PartCAD counts it as a picture and not a 
 * `order` asks for each price again first and orders nothing above the total you agreed to. An order taken for more is
   cancelled. Ordering the same quote twice is one order, and a quote is good for 20 hours. An order that was cancelled
   needs a new quote.
-* PartCAD gives a plugin three minutes to answer, and 3DAPI slices in "one to a few minutes". When it has not finished,
-  `pc supply quote` waits and asks again, and goes on with the same quote. With `--no-wait`, or a PartCAD that cannot
-  wait yet, `quote` says so instead, and quoting again does the same.
+
+## A quote that is not there yet
+
+3DAPI slices in "one to a few minutes", and `quote` does not wait for it. It sends what there is to slice, answers with one
+of four statuses, and PartCAD keeps that in your shop, with which quotes 3DAPI is making:
+
+| Status       | When                                                                             | What next                       |
+| ------------ | -------------------------------------------------------------------------------- | ------------------------------- |
+| `completed`  | every part is sliced and priced; it can be ordered for 20 hours                  | order it                        |
+| `pending`    | 3DAPI is slicing one, or takes no more for now                                   | ask again when it says          |
+| `connecting` | 3DAPI did not answer                                                             | ask again in half a minute      |
+| `failed`     | there is no key, or 3DAPI cannot slice a part or would print it otherwise        | put it right, and ask again     |
+
+So the first answer is nearly always `pending`. Asking again is the same command, or `pc supply quote --request-id <id>`,
+or "Resume" in the editor's Quotes view, and goes on with the same quotes at 3DAPI. `--wait` does that until the quote is
+there.
+
+PartCAD 0.10.168 and before waits instead, for up to three minutes, and quoting again goes on with the same quotes.
 
 ## Parameters
 

@@ -14,6 +14,9 @@ that copy back, and refuses to go on where what was analysed did not survive.
 The project is for the printer 3DAPI prints on, a Bambu Lab P1S, over the
 settings OrcaSlicer publishes for it (see `project.py`).
 
+3DAPI takes a minute or more to slice a file. The script does not wait for it: it says which quotes
+3DAPI is making, and PartCAD hands it those back when it asks again ('printing.later').
+
 The API is 3DAPI's public one for integrators
 (https://public-api.dapi.digital/docs). An order is paid out of the wallet of
 the user's 3DAPI account.
@@ -140,11 +143,11 @@ def test(request: dict) -> dict:
 #
 
 
-def connect(parameters: dict) -> printing.Api:
+def connect(parameters: dict, waits: bool = True) -> printing.Api:
     key = str(parameters.get("apiKey") or "").strip()
     if not key:
         raise NotLoggedIn("there is no API key of your 3DAPI account here: 'pc login' takes one")
-    api = printing.Api("3DAPI", str(parameters.get("apiUrl") or URL), {"x-api-key": key})
+    api = printing.Api("3DAPI", str(parameters.get("apiUrl") or URL), {"x-api-key": key}, waits=waits)
     api.key = key
     return api
 
@@ -215,7 +218,7 @@ def sliced(api, quote_id: str) -> dict:
             return found
         if status == "failed":
             raise Refused("3DAPI could not slice it: %s" % (found.get("failure_reason") or "it did not say why"))
-        if api.left() < LOOK + AFTER:
+        if not api.waits or api.left() < LOOK + AFTER:
             raise printing.Later(
                 "3DAPI is still slicing it: quote again in a minute, which goes on with the same quote", 20.0
             )
@@ -268,7 +271,7 @@ def postage(api, country: str, lines: list) -> int:
 def quote(request: dict) -> dict:
     """The price of the cart, delivered where PartCAD knows it goes, and the id to order it by."""
     parameters = request.get("parameters") or {}
-    api = connect(parameters)
+    api = connect(parameters, waits=not printing.non_blocking(request))
     country = printing.country_of(request)
     if country in NOT_SERVED:
         raise Refused("3DAPI does not deliver to %s" % country)
@@ -299,7 +302,7 @@ def quote(request: dict) -> dict:
         what = printing.digest({"label": label}, data)
         if what not in started:
             try:
-                if printing.can_wait(request) and api.left() < LOOK + AFTER:
+                if not api.waits and not api.time_for(LOOK + AFTER):
                     raise printing.Later("there was no time left to send it in", 1.0)
                 started[what] = printing.need(upload(api, label, data), "id", str, "3DAPI's quote")
             except Refused as e:
@@ -307,7 +310,7 @@ def quote(request: dict) -> dict:
                 return printing.later(request, e, said, whose, started=started)
         sent.append((label, part, asked, material, started[what]))
 
-    lines, said, total = [], [], 0
+    lines, said, total, waits_for = [], [], 0, None
     for label, part, asked, material, quote_id in sent:
         try:
             found = sliced(api, quote_id)
@@ -315,10 +318,15 @@ def quote(request: dict) -> dict:
         except NotLoggedIn:
             raise
         except Refused as e:
-            if printing.can_wait(request) and printing.wait_after(e) is not None:
-                said = "%d of %d sliced and priced" % (len(lines), len(sent))
-                return printing.later(request, e, said, whose, started=started, priced=len(lines))
-            raise Refused("%s: %s" % (label, e))
+            if printing.goes_on(request, e):
+                # The others are looked at all the same: one of them can be done, or refused.
+                waits_for = waits_for or e
+                if isinstance(e, printing.Later):
+                    continue
+                break
+            # A quote that came to nothing is not one to go on with.
+            still = {what: one for what, one in started.items() if one != quote_id}
+            return printing.gave_up(request, Refused("%s: %s" % (label, e)), whose, started=still)
         if changed and not printing.flag(parameters.get("acceptChanges")):
             raise Refused(
                 "%s: 3DAPI would print it otherwise than it was analysed: %s. Set 'acceptChanges' to have it printed "
@@ -336,6 +344,9 @@ def quote(request: dict) -> dict:
         if changed:
             text += ", with what 3DAPI changed (%s)" % "; ".join(changed)
         said.append(text)
+    if waits_for is not None:
+        far = "%d of %d sliced and priced" % (len(lines), len(sent))
+        return printing.later(request, waits_for, far, whose, started=started, priced=len(lines))
     message = "; ".join(said)
     prices = {name: line["p"] * line["n"] / 100.0 for name, line in zip(printing.names_of(request), lines)}
     if country:
@@ -353,6 +364,7 @@ def quote(request: dict) -> dict:
         "price": total / 100.0,
         "prices": prices,
         "currency": CURRENCY,
+        "expire": record["t"] + QUOTE_HOURS * 3600,
         "cartId": printing.encode_quote(QUOTE_PREFIX, record),
         "message": message,
     }
@@ -548,9 +560,9 @@ if "request" in globals():
     elif __name__ == "test":
         output = test(request)  # noqa: F821
     elif __name__ == "quote":
-        output = quote(request)  # noqa: F821
+        output = printing.answered(request, lambda: quote(request))  # noqa: F821
     elif __name__ == "order":
-        output = order(request)  # noqa: F821
+        output = printing.answered(request, lambda: order(request))  # noqa: F821
     elif __name__ == "login":
         output = {"result": login(request, partcad_login)}  # noqa: F821
     else:
