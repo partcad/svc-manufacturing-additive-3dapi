@@ -110,7 +110,7 @@ quote has no postage in it and says so.
 ## Tests
 
 ```shell
-pip install pytest PyYAML cadquery-ocp-novtk    # the last for the tests of a model, skipped without it
+pip install pytest PyYAML cadquery-ocp-novtk==7.9.3.1.1    # the last for the tests of a model, skipped without it
 pytest
 PC_TEST_NETWORK=1 pytest    # and read OrcaSlicer's settings from its repository
 ```
