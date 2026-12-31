@@ -530,7 +530,8 @@ def login(request: dict, partcad_login) -> dict:
         return "Logged in to 3DAPI"
 
     key = str(parameters.get("apiKey") or "").strip()
-    if key:
+    # One that is handed over ('pc login --set') is to take the place of this one.
+    if key and not partcad_login.values.get("apiKey"):
         try:
             return {"parameters": {"apiKey": key}, "message": try_key(key)}
         except NotLoggedIn:

@@ -723,6 +723,8 @@ class Browser:
     def __init__(self, key="secret-key"):
         self.key = key
         self.asked = None
+        # What was handed over with 'pc login --set'.
+        self.values = {}
 
     def open_browser(self, **asked):
         self.asked = asked
@@ -742,6 +744,14 @@ def test_logging_in_takes_an_integrators_key(service):
     me.update(kind="integrator", effective_scopes=["quotes:read"])
     with pytest.raises(Refused, match="quotes:read, quotes:write, orders:read, orders:write"):
         threedapi.login({"parameters": parameters}, browser)
+
+
+def test_a_key_that_is_handed_over_takes_the_place_of_the_one_there_is(service):
+    parameters = {"apiUrl": service.url, "apiKey": "old-secret-key"}
+    service.routes["GET /v2/me"] = (200, {"kind": "integrator", "effective_scopes": list(threedapi.SCOPES)})
+    handing = Browser("new-secret-key")
+    handing.values = {"apiKey": "new-secret-key"}
+    assert threedapi.login({"parameters": parameters}, handing)["parameters"] == {"apiKey": "new-secret-key"}
 
 
 def test_without_a_key_it_says_to_log_in(cart):
